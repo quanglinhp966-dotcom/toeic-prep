@@ -1,0 +1,26 @@
+{
+  "max_tests_per_run": 2,
+  "sources": [
+    {
+      "name": "Example TOEIC Practice Source",
+      "enabled": false,
+      "list_url": "https://example.com/toeic-tests",
+      "source_prefix": "example-toeic",
+      "test_type": "full_test",
+      "year": 2025,
+      "selectors": {
+        "test_link": "a.test-card-link",
+        "title": "h1.test-title",
+        "group_container": ".question-group",
+        "audio": "audio source, audio",
+        "image": ".group-image img",
+        "passage": ".passage-content",
+        "transcript": ".transcript-content",
+        "question_item": ".question-item",
+        "question_content": ".question-text",
+        "option_item": ".option-item",
+        "correct_answer": ".correct-answer"
+      }
+    }
+  ]
+}

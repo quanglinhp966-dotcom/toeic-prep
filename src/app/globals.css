@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+/* TOEIC reading passage typography */
+.toeic-passage {
+  color: #1e293b;
+  font-size: 0.9625rem;
+  line-height: 1.75;
+}
+
+.toeic-passage p {
+  margin-bottom: 0.875rem;
+}
+
+.toeic-passage p:last-child {
+  margin-bottom: 0;
+}
+
+.toeic-passage h1,
+.toeic-passage h2,
+.toeic-passage h3,
+.toeic-passage h4 {
+  color: #0f172a;
+  font-weight: 700;
+  margin-top: 0.5rem;
+  margin-bottom: 0.625rem;
+  line-height: 1.35;
+}
+
+.toeic-passage h3 {
+  font-size: 1.075rem;
+}
+
+.toeic-passage table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.875rem 0;
+  font-size: 0.875rem;
+}
+
+.toeic-passage th,
+.toeic-passage td {
+  border: 1px solid #cbd5e1;
+  padding: 0.5rem 0.625rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.toeic-passage th {
+  background-color: #f1f5f9;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.toeic-passage ul,
+.toeic-passage ol {
+  margin: 0.5rem 0 0.875rem 1.25rem;
+}
+
+.toeic-passage li {
+  margin-bottom: 0.25rem;
+}
+
+.toeic-passage .memo {
+  border: 1px solid #cbd5e1;
+  background-color: #f8fafc;
+  border-radius: 0.5rem;
+  padding: 1rem 1.125rem;
+}
+
+/* Text highlight inside reading passages */
+mark.toeic-highlight {
+  background-color: #fef08a;
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+mark.toeic-highlight:hover {
+  background-color: #fde047;
+}
