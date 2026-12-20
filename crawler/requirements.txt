@@ -3,5 +3,4 @@ google-genai
 pydantic
 httpx
 beautifulsoup4
-playwright
 python-dotenv

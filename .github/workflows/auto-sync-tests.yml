@@ -35,17 +35,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r crawler/requirements.txt
 
-      - name: Install Playwright Chromium
-        run: playwright install --with-deps chromium
-
       - name: Run TOEIC Auto-Sync Bot
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+          CRAWLER_SOURCE_URL: ${{ secrets.CRAWLER_SOURCE_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           MODE="${{ github.event.inputs.mode || 'web' }}"
-          python crawler/main.py --mode "$MODE"
+          python crawler/main.py --mode "$MODE" --limit 1

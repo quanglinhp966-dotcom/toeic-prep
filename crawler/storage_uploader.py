@@ -58,7 +58,16 @@ def _load_media_bytes(media_source: str) -> tuple[bytes, str, str]:
     Returns: (data_bytes, content_type, inferred_filename)
     """
     if media_source.startswith(("http://", "https://")):
-        with httpx.Client(follow_redirects=True, timeout=30.0) as client:
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            )
+        }
+        with httpx.Client(
+            follow_redirects=True, timeout=60.0, headers=headers
+        ) as client:
             resp = client.get(media_source)
             resp.raise_for_status()
             data = resp.content
@@ -93,10 +102,12 @@ def upload_media(
     source_id: str,
     filename: Optional[str] = None,
     supabase: Optional[Client] = None,
+    url_cache: Optional[dict[str, str]] = None,
 ) -> Optional[str]:
     """Download/read media and upload to Supabase Storage bucket `toeic-media`.
 
     Path format: `tests/{source_id}/{filename}`.
+    Uses `url_cache` to avoid downloading & re-uploading shared media URLs.
     Returns public URL, or None if `media_source` is None/empty.
     """
     if not media_source or not media_source.strip():
@@ -104,11 +115,16 @@ def upload_media(
 
     media_source = media_source.strip()
 
+    if url_cache is not None and media_source in url_cache:
+        return url_cache[media_source]
+
     # Skip re-upload if already hosted in our Supabase bucket
     supabase_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
     if supabase_url and media_source.startswith(
         f"{supabase_url}/storage/v1/object/public/{BUCKET_NAME}/"
     ):
+        if url_cache is not None:
+            url_cache[media_source] = media_source
         return media_source
 
     client = supabase or _get_supabase_admin()
@@ -128,42 +144,77 @@ def upload_media(
     )
 
     public_url = client.storage.from_(BUCKET_NAME).get_public_url(storage_path)
+    if url_cache is not None:
+        url_cache[media_source] = public_url
     return public_url
 
 
-def upload_test_media(test: RawTest, supabase: Optional[Client] = None) -> RawTest:
-    """Upload all audio and image assets in a RawTest and replace URLs with Supabase Public URLs."""
+def _derive_audio_filename(media_source: str, part_number: int, g_idx: int) -> str:
+    parsed_name = Path(urlparse(media_source).path).name
+    if parsed_name and "." in parsed_name:
+        return _sanitize_filename(parsed_name)
+    ext = Path(parsed_name).suffix or ".mp3"
+    return f"p{part_number}_g{g_idx}_audio{ext}"
+
+
+def upload_test_media(
+    test: RawTest, supabase: Optional[Client] = None
+) -> tuple[RawTest, dict[str, int]]:
+    """Upload all audio and image assets in a RawTest, deduplicating shared URLs.
+
+    Returns (updated_test, media_stats).
+    """
     client = supabase or _get_supabase_admin()
+    url_cache: dict[str, str] = {}
     updated_groups = []
+
+    audio_uploaded = 0
+    audio_reused = 0
+    images_uploaded = 0
+    images_reused = 0
 
     for g_idx, group in enumerate(test.groups, start=1):
         new_audio_url: Optional[str] = None
         if group.audio_url:
-            ext = Path(urlparse(group.audio_url).path).suffix or ".mp3"
-            audio_filename = f"p{group.part_number}_g{g_idx}_audio{ext}"
-            new_audio_url = upload_media(
-                media_source=group.audio_url,
-                source_id=test.source_id,
-                filename=audio_filename,
-                supabase=client,
-            )
+            src = group.audio_url.strip()
+            if src in url_cache:
+                new_audio_url = url_cache[src]
+                audio_reused += 1
+            else:
+                audio_filename = _derive_audio_filename(src, group.part_number, g_idx)
+                new_audio_url = upload_media(
+                    media_source=src,
+                    source_id=test.source_id,
+                    filename=audio_filename,
+                    supabase=client,
+                    url_cache=url_cache,
+                )
+                audio_uploaded += 1
 
         new_image_urls: list[str] = []
         for img_idx, img_src in enumerate(group.image_urls, start=1):
-            if not img_src:
+            if not img_src or not img_src.strip():
                 continue
-            ext = Path(urlparse(img_src).path).suffix
-            if ext.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
-                ext = ".jpg"
-            img_filename = f"p{group.part_number}_g{g_idx}_img{img_idx}{ext}"
-            uploaded_img = upload_media(
-                media_source=img_src,
-                source_id=test.source_id,
-                filename=img_filename,
-                supabase=client,
-            )
-            if uploaded_img:
-                new_image_urls.append(uploaded_img)
+            src = img_src.strip()
+            if src in url_cache:
+                new_image_urls.append(url_cache[src])
+                images_reused += 1
+            else:
+                parsed_name = Path(urlparse(src).path).name
+                ext = Path(parsed_name).suffix
+                if ext.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+                    ext = ".jpg"
+                img_filename = f"p{group.part_number}_g{g_idx}_img{img_idx}{ext}"
+                uploaded_img = upload_media(
+                    media_source=src,
+                    source_id=test.source_id,
+                    filename=img_filename,
+                    supabase=client,
+                    url_cache=url_cache,
+                )
+                if uploaded_img:
+                    new_image_urls.append(uploaded_img)
+                    images_uploaded += 1
 
         updated_groups.append(
             group.model_copy(
@@ -174,4 +225,15 @@ def upload_test_media(test: RawTest, supabase: Optional[Client] = None) -> RawTe
             )
         )
 
-    return test.model_copy(update={"groups": updated_groups})
+    stats = {
+        "audio_uploaded": audio_uploaded,
+        "audio_reused": audio_reused,
+        "images_uploaded": images_uploaded,
+        "images_reused": images_reused,
+    }
+    print(
+        f"[Storage] Audio: upload mới {audio_uploaded} file (tái sử dụng cache {audio_reused} lượt) | "
+        f"Ảnh: upload mới {images_uploaded} file (tái sử dụng cache {images_reused} lượt)"
+    )
+
+    return test.model_copy(update={"groups": updated_groups}), stats

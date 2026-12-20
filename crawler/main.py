@@ -22,8 +22,8 @@ from notifier import send_telegram_message  # noqa: E402
 from storage_uploader import upload_test_media  # noqa: E402
 
 
-def run_pipeline(mode: str) -> None:
-    print(f"=== Bắt đầu TOEIC Auto-Sync Bot (mode={mode}) ===")
+def run_pipeline(mode: str, limit: int = 1) -> None:
+    print(f"=== Bắt đầu TOEIC Auto-Sync Bot (mode={mode}, limit={limit}) ===")
 
     existing_ids = get_existing_source_ids()
     print(f"[Main] Hiện có {len(existing_ids)} bộ đề trong Supabase.")
@@ -32,16 +32,16 @@ def run_pipeline(mode: str) -> None:
     if mode == "sample":
         raw_tests = fetch_sample_tests()
     elif mode == "web":
-        raw_tests = fetch_web_tests(existing_ids)
+        raw_tests = fetch_web_tests(existing_ids, limit=limit)
     else:
         raise ValueError(f"Mode không hợp lệ: {mode}")
 
-    pending_tests = [t for t in raw_tests if t.source_id not in existing_ids]
+    pending_tests = [t for t in raw_tests if t.source_id not in existing_ids] if mode == "sample" else raw_tests
 
     if not pending_tests:
         summary = (
             f"ℹ️ <b>TOEIC Bot ({mode})</b>\n"
-            f"Không có đề thi mới cần nạp (đã bỏ qua {len(raw_tests)} đề trùng source_id)."
+            f"Không có đề thi mới cần nạp."
         )
         send_telegram_message(summary)
         return
@@ -50,10 +50,20 @@ def run_pipeline(mode: str) -> None:
     failed: list[str] = []
 
     for test in pending_tests:
-        print(f"\n--- Xử lý đề: {test.title} ({test.source_id}) ---")
+        parts_present = sorted({g.part_number for g in test.groups})
+        total_q = sum(len(g.questions) for g in test.groups)
+        listening_groups = [g for g in test.groups if 1 <= g.part_number <= 4]
+        transcript_groups = [
+            g for g in listening_groups if g.transcript and g.transcript.strip()
+        ]
+        print(
+            f"\n--- Xử lý đề: {test.title} ({test.source_id}) ---\n"
+            f"    Parts: {parts_present} | Tổng: {len(test.groups)} nhóm, {total_q} câu | "
+            f"Transcript nghe: {len(transcript_groups)}/{len(listening_groups)} nhóm"
+        )
         try:
-            print("[1/3] Đang tải và upload media lên Supabase Storage...")
-            test_with_media = upload_test_media(test)
+            print("[1/3] Đang tải và upload media lên Supabase Storage (có cache URL)...")
+            test_with_media, media_stats = upload_test_media(test)
 
             print("[2/3] Đang làm giàu dịch & giải thích bằng Gemini...")
             enriched_test = enrich_test(test_with_media)
@@ -61,20 +71,24 @@ def run_pipeline(mode: str) -> None:
             print("[3/3] Đang lưu trọn bộ đề vào Supabase Database...")
             test_id = save_test(enriched_test)
 
-            total_q = sum(len(g.questions) for g in enriched_test.groups)
             print(
                 f"[Main] Thành công! test_id={test_id}, "
-                f"{len(enriched_test.groups)} nhóm, {total_q} câu hỏi."
+                f"{len(enriched_test.groups)} nhóm, {total_q} câu hỏi | "
+                f"Audio mới: {media_stats['audio_uploaded']} (cache: {media_stats['audio_reused']}), "
+                f"Ảnh mới: {media_stats['images_uploaded']} (cache: {media_stats['images_reused']})"
             )
             succeeded.append(
                 f"• <b>{html.escape(enriched_test.title)}</b> "
-                f"(<code>{html.escape(enriched_test.source_id)}</code> - {total_q} câu)"
+                f"(<code>{html.escape(enriched_test.source_id)}</code> - {total_q} câu, "
+                f"Parts {parts_present[0]}–{parts_present[-1]})"
             )
         except Exception as exc:
             err_msg = f"{test.source_id}: {exc}"
             print(f"[Main] LỖI khi xử lý {err_msg}")
             traceback.print_exc()
-            failed.append(f"• <code>{html.escape(test.source_id)}</code>: {html.escape(str(exc))}")
+            failed.append(
+                f"• <code>{html.escape(test.source_id)}</code>: {html.escape(str(exc))}"
+            )
 
     lines = [f"🤖 <b>Báo cáo TOEIC Auto-Sync ({mode})</b>"]
     if succeeded:
@@ -100,12 +114,18 @@ def main() -> None:
         "--mode",
         choices=["sample", "web"],
         default="sample",
-        help="Chế độ chạy: 'sample' (đề mẫu ETS demo) hoặc 'web' (cào từ sources.json).",
+        help="Chế độ chạy: 'sample' (đề mẫu ETS demo) hoặc 'web' (cào từ CRAWLER_SOURCE_URL).",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=1,
+        help="Số lượng đề tối đa nạp mỗi lần chạy ở chế độ web (mặc định: 1).",
     )
     args = parser.parse_args()
 
     try:
-        run_pipeline(args.mode)
+        run_pipeline(args.mode, limit=max(1, args.limit))
     except Exception as exc:
         tb_short = traceback.format_exc()[-1500:]
         error_report = (
